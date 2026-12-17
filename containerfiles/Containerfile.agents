@@ -66,6 +66,11 @@ RUN set -ex; \
     chmod +x /usr/local/bin/gh; \
     gh --version
 
+# Verify the yq binary against the release checksums. yq 4.55.1 changed the
+# checksums file to single-space separated fields, which breaks the release's
+# own extract-checksum.sh (it only converts double spaces to tabs). Extract
+# the SHA-256 column directly with awk instead — whitespace-agnostic and
+# matched exactly against the asset name.
 RUN set -ex; \
     ARCH_RAW=$(uname -m); \
     case "$ARCH_RAW" in \
@@ -78,13 +83,15 @@ RUN set -ex; \
     cd /tmp; \
     curl -fsSL "${YQ_URL}/checksums" -o checksums; \
     curl -fsSL "${YQ_URL}/checksums_hashes_order" -o checksums_hashes_order; \
-    curl -fsSL "${YQ_URL}/extract-checksum.sh" -o extract-checksum.sh; \
-    chmod +x extract-checksum.sh; \
-    ./extract-checksum.sh SHA-256 "${YQ_ASSET}" | awk '{ print $2 " " $1 }' > checksum.sha256; \
+    SHA256_FIELD=$(grep -m1 -n '^SHA-256$' checksums_hashes_order | cut -d: -f1); \
+    [ -n "${SHA256_FIELD}" ] || { echo "SHA-256 missing from checksums_hashes_order" >&2; exit 1; }; \
+    awk -v field="$((SHA256_FIELD + 1))" -v asset="${YQ_ASSET}" \
+        '$1 == asset { print $field " " $1 }' checksums > checksum.sha256; \
+    [ -s checksum.sha256 ] || { echo "No ${YQ_ASSET} entry in checksums" >&2; exit 1; }; \
     curl -fsSL "${YQ_URL}/${YQ_ASSET}" -o "${YQ_ASSET}"; \
     sha256sum -c checksum.sha256; \
     install -m 0755 "${YQ_ASSET}" /usr/local/bin/yq; \
-    rm -f checksums checksums_hashes_order extract-checksum.sh checksum.sha256 "${YQ_ASSET}"; \
+    rm -f checksums checksums_hashes_order checksum.sha256 "${YQ_ASSET}"; \
     yq --version
 
 # npm global prefix under /usr/local/share, owned by the non-root "node" user
